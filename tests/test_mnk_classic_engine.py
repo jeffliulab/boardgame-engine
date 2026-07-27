@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import random
+import time
 
 import pytest
 
@@ -353,3 +354,120 @@ def test_clamping_leaves_ordinary_scores_alone() -> None:
     pos = _position(black=[(7, 6), (7, 7)], white=[(8, 7)])
     wrapper = EvaluatedPosition(pos)
     assert _evaluate(wrapper) == wrapper.evaluator.score_for(pos.side_to_move)
+
+
+# ---- 7. 时间闸门（S2 第1章事故的回归测试）----------------------------------
+
+
+def test_move_respects_its_time_budget_even_with_absurd_settings() -> None:
+    """⭐ 一次真实事故的回归测试。
+
+    背景：一场 400 局的对打里，7 个进程 40 分钟就跑完了各自那份，
+    剩下 1 个在**同一手棋上烧了将近 3 小时**，把整场比赛堵死。
+
+    根因是三处都没有时限——主搜索只在根节点两个走法之间看表、
+    `alphabeta_tt` 递归内部完全不看、VCF 算杀更是只有深度上限。
+
+    这条测试把深度上限和算杀深度都调到离谱的值（12 / 20），
+    在一个没有战术捷径的密集局面上逼引擎真去搜，然后要求它**照样按时返回**。
+    """
+    pos = _dense_position_without_shortcuts()
+    for limit in (0.05, 0.2, 1.0):
+        engine = ClassicGomokuEngine(SPEC, depth=12, vcf_depth=20, time_limit=limit)
+        start = time.perf_counter()
+        move = engine.best_move(pos)
+        elapsed = time.perf_counter() - start
+        assert move in pos.legal_moves()
+        # 允许一点余量：时限是在节点边界检查的，最后一个节点会跑完
+        assert elapsed <= limit * 1.6 + 0.2, (
+            f"时限 {limit}s 却用了 {elapsed:.2f}s——时间闸门没生效"
+        )
+
+
+def test_position_survives_a_timeout() -> None:
+    """⚠️ 超时异常穿过搜索时，局面必须原样还原。
+
+    `make` 之后如果不配 try/finally 的 `unmake`，异常一抛局面就停在半路上——
+    而且**不会报错**，之后所有搜索都在一个脏局面上进行。
+    """
+    pos = _dense_position_without_shortcuts()
+    before = (bytes(pos.cells), pos.side_to_move, pos.zobrist(), pos.ply)
+    engine = ClassicGomokuEngine(SPEC, depth=12, vcf_depth=20, time_limit=0.05)
+    engine.best_move(pos)
+    assert (bytes(pos.cells), pos.side_to_move, pos.zobrist(), pos.ply) == before
+
+
+def test_alphabeta_tt_raises_on_an_expired_deadline_and_restores_the_position() -> None:
+    """搜索层自己也要守住这两条：超时抛异常、局面不留残迹。"""
+    from boardgame.search.alphabeta_tt import alphabeta_tt
+    from boardgame.search.timeout import SearchTimeout
+    from boardgame.search.transposition import TranspositionTable
+
+    pos = _dense_position_without_shortcuts()
+    wrapper = EvaluatedPosition(pos)
+    before = (bytes(pos.cells), pos.side_to_move, pos.zobrist(), pos.ply)
+    with pytest.raises(SearchTimeout):
+        alphabeta_tt(
+            wrapper,
+            8,
+            table=TranspositionTable(size_bits=12),
+            deadline=time.perf_counter() - 1.0,  # 已经过期
+        )
+    assert (bytes(pos.cells), pos.side_to_move, pos.zobrist(), pos.ply) == before
+
+
+def test_no_deadline_means_no_behaviour_change() -> None:
+    """⛔ 不给 deadline 时，节点数必须和加时间闸门之前逐个相同。
+
+    S1 那些精确到个位的断言（549,946 / 20,866 / 1,892 / 6,167 / 5,473）
+    就是靠这一条继续成立的。
+    """
+    from boardgame.games.mnk import TIC_TAC_TOE
+    from boardgame.search.alphabeta_tt import alphabeta_tt
+    from boardgame.search.stats import SearchStats
+    from boardgame.search.transposition import TranspositionTable
+
+    stats = SearchStats()
+    alphabeta_tt(
+        MnkPosition(TIC_TAC_TOE),
+        10_000,
+        table=TranspositionTable(size_bits=12),
+        stats=stats,
+    )
+    assert stats.nodes == 6_167
+
+
+def test_vcf_gives_up_when_it_runs_out_of_time() -> None:
+    """算杀超时要老实返回「没找到」，并把这次超时记下来。
+
+    ⚠️ 于是「找不到」有了第三种含义（时间不够），报结论时必须分清。
+    """
+    pos = _dense_position_without_shortcuts()
+    engine = ClassicGomokuEngine(SPEC, vcf_depth=20)
+    result = engine.find_vcf(pos, pos.side_to_move, deadline=time.perf_counter() - 1.0)
+    assert result is None
+    assert engine.vcf_timeouts == 1
+
+
+def _dense_position_without_shortcuts() -> MnkPosition:
+    """造一个双方都没有即时成五点的密集局面——只有这样才会真的进算杀和主搜索。"""
+    rng = random.Random(11)
+    for _ in range(60):
+        pos = MnkPosition(SPEC)
+        placed = 0
+        while placed < 70:
+            moves = pos.legal_moves()
+            if not moves:
+                break
+            pos.make(rng.choice(moves))
+            placed += 1
+            if pos.is_terminal():
+                break
+        if pos.is_terminal():
+            continue
+        area = neighbourhood(pos, 2)
+        mine = five_points(pos, pos.side_to_move, area)
+        theirs = five_points(pos, 3 - pos.side_to_move, area)
+        if not mine and len(theirs) != 1:
+            return pos
+    raise AssertionError("没能造出一个无战术捷径的密集局面")

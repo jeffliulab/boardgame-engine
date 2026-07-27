@@ -20,6 +20,7 @@ from typing import Any, Sequence
 from .scores import NEG_INF, POS_INF, terminal_score
 from .stats import SearchStats
 from .transposition import Bound, TranspositionTable
+from .timeout import check as check_deadline
 from .types import Evaluator, MoveOrder, MoveProvider
 
 
@@ -33,10 +34,16 @@ def alphabeta_tt(
     evaluate: Evaluator | None = None,
     order: MoveOrder | None = None,
     candidates: MoveProvider | None = None,
+    deadline: float | None = None,
     stats: SearchStats | None = None,
     ply: int = 0,
 ) -> int:
-    """带置换表的 alpha-beta。窗口全开时返回精确值，和不带表的版本逐位相同。"""
+    """带置换表的 alpha-beta。窗口全开时返回精确值，和不带表的版本逐位相同。
+
+    `deadline` 给定时，每个节点入口都会看表，过点就抛 `SearchTimeout`。
+    ⛔ 不给（默认）时一行开销都不加，行为和以前逐位相同。
+    """
+    check_deadline(deadline)
     if stats is not None:
         stats.nodes += 1
 
@@ -73,19 +80,24 @@ def alphabeta_tt(
     best_move: Any = None
     for index, move in enumerate(moves):
         pos.make(move)
-        score = -alphabeta_tt(
-            pos,
-            depth - 1,
-            -beta,
-            -alpha,
-            table=table,
-            evaluate=evaluate,
-            order=order,
-            candidates=candidates,
-            stats=stats,
-            ply=ply + 1,
-        )
-        pos.unmake()
+        try:
+            # ⚠️ 必须 try/finally：超时异常会穿过这里，unmake 漏掉的话
+            # 局面就停在半路上，而且不会报错
+            score = -alphabeta_tt(
+                pos,
+                depth - 1,
+                -beta,
+                -alpha,
+                table=table,
+                evaluate=evaluate,
+                order=order,
+                candidates=candidates,
+                deadline=deadline,
+                stats=stats,
+                ply=ply + 1,
+            )
+        finally:
+            pos.unmake()
 
         if score > best:
             best = score
@@ -117,6 +129,7 @@ def alphabeta_tt_root(
     evaluate: Evaluator | None = None,
     order: MoveOrder | None = None,
     candidates: MoveProvider | None = None,
+    deadline: float | None = None,
     stats: SearchStats | None = None,
 ) -> list[tuple[Any, int]]:
     """算出根节点每个走法的**精确**分数，按分数从高到低排。
@@ -135,19 +148,22 @@ def alphabeta_tt_root(
     scored: list[tuple[Any, int]] = []
     for move in root_moves:
         pos.make(move)
-        score = -alphabeta_tt(
-            pos,
-            depth - 1,
-            NEG_INF,
-            POS_INF,
-            table=table,
-            evaluate=evaluate,
-            order=order,
-            candidates=candidates,
-            stats=stats,
-            ply=1,
-        )
-        pos.unmake()
+        try:
+            score = -alphabeta_tt(
+                pos,
+                depth - 1,
+                NEG_INF,
+                POS_INF,
+                table=table,
+                evaluate=evaluate,
+                order=order,
+                candidates=candidates,
+                deadline=deadline,
+                stats=stats,
+                ply=1,
+            )
+        finally:
+            pos.unmake()
         scored.append((move, score))
     scored.sort(key=lambda item: item[1], reverse=True)
     return scored

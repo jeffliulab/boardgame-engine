@@ -30,6 +30,8 @@ from ..games.mnk.spec import EMPTY, MnkSpec, opponent
 from ..search.alphabeta_tt import alphabeta_tt
 from ..search.scores import NEG_INF, WIN_THRESHOLD
 from ..search.stats import SearchStats
+from ..search.timeout import SearchTimeout, deadline_after
+from ..search.timeout import check as check_deadline
 from ..search.transposition import TranspositionTable
 from .mnk_patterns import PatternEvaluator, score_line
 
@@ -51,6 +53,12 @@ DEFAULT_VCF_DEPTH = 8
 
 #: 置换表大小的二次幂。2^18 = 26 万条，五子棋一手搜下来足够。
 DEFAULT_TABLE_BITS = 18
+
+#: 一手棋的总预算里，分给 VCF 算杀的比例，其余留给主搜索。
+#: 算杀的分支很窄但**深度不设限**，在四三满盘的局面上可以炸开——
+#: S2 第1章实测过一场对打里有一手在算杀上烧了近 3 小时。
+#: 给它一半预算是个折中：够找到常见的连续冲四，又不至于把主搜索饿死。
+VCF_BUDGET_SHARE = 0.5
 
 #: 局部打分时，以落点为中心朝一个方向各看几格。
 #: 4 是因为五连跨 5 格：中心加两边各 4 格，任何穿过中心的五连都在窗口里。
@@ -245,6 +253,8 @@ class ClassicGomokuEngine:
         "table",
         "last_stats",
         "last_vcf_hit",
+        "vcf_timeouts",
+        "moves_played",
         "_deadline",
     )
 
@@ -269,6 +279,11 @@ class ClassicGomokuEngine:
         self.last_stats = SearchStats()
         #: 上一手是不是靠算杀找到的。用来统计 VCF 的贡献。
         self.last_vcf_hit = False
+        #: 算杀被时限掐掉过多少次。⛔ 这个数字大 = 算杀在爆炸，
+        #: 说明「深度不设限的 VCF」在当前局面分布上撑不住。
+        self.vcf_timeouts = 0
+        #: 一共选过多少手。和上面那个一起看才有意义（比例）。
+        self.moves_played = 0
         self._deadline = 0.0
 
     # -- 候选点与排序 --
@@ -290,18 +305,37 @@ class ClassicGomokuEngine:
 
     # -- VCF 算杀 --
 
-    def find_vcf(self, pos: MnkPosition, player: int, depth: int | None = None) -> int | None:
-        """连续冲四算杀：只走能造成"下一手就成五"的着法，逼对手唯一应手。
+    def find_vcf(
+        self,
+        pos: MnkPosition,
+        player: int,
+        depth: int | None = None,
+        *,
+        deadline: float | None = None,
+    ) -> int | None:
+        """连续冲四算杀：只走能造成「下一手就成五」的着法，逼对手唯一应手。
 
         因为对手每一步只有一个合法应对，分支极窄，所以能算得比主搜索深得多。
         找到就返回第一手，找不到返回 None。
 
-        ⚠️ 只找 VCF（连续冲四），不找 VCT（连续冲四加活三）。
-        所以"找不到"**不等于**"不存在杀"。
+        ⚠️ 「找不到」有**三种**可能，报结论时要分清：
+        ① 真的没有连续冲四杀；
+        ② 有 VCT（冲四加活三）但没有纯 VCF——本函数不找 VCT；
+        ③ **时间用完了**。深度不设限的算杀在四三满盘的局面上会炸，
+           所以必须给它一个 deadline，超时就当作「这一手没找到」。
         """
-        return self._vcf(pos, player, self.vcf_depth if depth is None else depth)
+        try:
+            return self._vcf(
+                pos, player, self.vcf_depth if depth is None else depth, deadline
+            )
+        except SearchTimeout:
+            self.vcf_timeouts += 1
+            return None
 
-    def _vcf(self, pos: MnkPosition, player: int, depth: int) -> int | None:
+    def _vcf(
+        self, pos: MnkPosition, player: int, depth: int, deadline: float | None = None
+    ) -> int | None:
+        check_deadline(deadline)
         if depth <= 0:
             return None
         other = opponent(player)
@@ -330,7 +364,7 @@ class ClassicGomokuEngine:
                 try:
                     if pos.winner == other:
                         continue
-                    if self._vcf(pos, player, depth - 1) is not None:
+                    if self._vcf(pos, player, depth - 1, deadline) is not None:
                         return move
                 finally:
                     pos.unmake()
@@ -341,8 +375,15 @@ class ClassicGomokuEngine:
     # -- 主入口 --
 
     def best_move(self, pos: Any) -> int:
-        """选一手。顺序是：直接成五 → 挡对手成五 → 算杀 → 主搜索。"""
+        """选一手。顺序是：直接成五 → 挡对手成五 → 算杀 → 主搜索。
+
+        ⛔ **整手棋只有一个时间预算**，算杀和主搜索分着用。
+        以前算杀不受时限管，结果在四三满盘的局面上能烧掉几小时——
+        引擎在锦标赛里超时判负，在对打脚本里则是把整场比赛堵死。
+        """
         base = _raw(pos)
+        move_deadline = deadline_after(self.time_limit)
+        self.moves_played += 1
         player = base.side_to_move
         other = opponent(player)
         self.last_vcf_hit = False
@@ -368,20 +409,25 @@ class ClassicGomokuEngine:
         if len(theirs) == 1:
             return theirs[0]
 
-        # 3. 算杀
-        killer = self.find_vcf(base, player)
+        # 3. 算杀（只分到一部分预算，剩下的留给主搜索）
+        vcf_deadline = min(
+            move_deadline, deadline_after(self.time_limit * VCF_BUDGET_SHARE)
+        )
+        killer = self.find_vcf(base, player, deadline=vcf_deadline)
         if killer is not None:
             self.last_vcf_hit = True
             return killer
 
-        # 4. 主搜索：迭代加深 + 置换表
-        return self._search(pos, area)
+        # 4. 主搜索：迭代加深 + 置换表，用剩下的时间
+        return self._search(pos, area, deadline=move_deadline)
 
-    def _search(self, pos: Any, area: Sequence[int]) -> int:
+    def _search(
+        self, pos: Any, area: Sequence[int], deadline: float | None = None
+    ) -> int:
         evaluated = pos if isinstance(pos, EvaluatedPosition) else EvaluatedPosition(_raw(pos))
         stats = SearchStats()
         self.table.clear()
-        self._deadline = time.perf_counter() + self.time_limit
+        self._deadline = deadline if deadline is not None else deadline_after(self.time_limit)
 
         ordered = self._candidates(evaluated, 0)
         best_move = ordered[0] if ordered else area[0]
@@ -404,9 +450,14 @@ class ClassicGomokuEngine:
                         table=self.table,
                         evaluate=_evaluate,
                         candidates=self._candidates,
+                        deadline=self._deadline,
                         stats=stats,
                         ply=1,
                     )
+                except SearchTimeout:
+                    # 这一层没搜完，丢掉本层的半成品，用上一层的结果
+                    timed_out = True
+                    break
                 finally:
                     evaluated.unmake()
                 if current_best is None or score > alpha:
