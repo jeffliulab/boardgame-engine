@@ -136,6 +136,31 @@ class PerfectPlayer:
         return self._rng.choice(tied)
 
 
+class MctsPlayer:
+    """用蒙特卡洛树搜索选棋。模拟次数是它唯一的强度旋钮。
+
+    ⚠️ 它的胜负信号只有输/和/赢三档，**不带"几步之内"的信息**。
+    所以它会挑一个能赢的走法，但不保证挑最快的那个；输定了的局面里
+    也不会刻意拖延。这不是 bug，是原味 MCTS 的真实性质（见 S1 第 4 章的实测）。
+    """
+
+    __slots__ = ("_name", "engine")
+
+    def __init__(self, engine: Any, name: str | None = None) -> None:
+        self.engine = engine
+        self._name = name or f"MCTS {engine.simulations} 次模拟"
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    def reset(self) -> None:
+        self.engine.reset()
+
+    def choose(self, pos: Any) -> Any:
+        return self.engine.search(pos)
+
+
 class ScriptedPlayer:
     """照着一串预定走法下棋，走完之后交给后备对局者。
 
