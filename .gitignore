@@ -1,0 +1,20 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# 训练产物与大文件：只在资产包里留存，不进 git
+runs/
+checkpoints/
+*.pt
+*.onnx
+*.npy
+*.npz
+data/raw/
+
+# 中间文件一律放项目根 temp/（见工作区 AGENTS.md），仓内不留
+temp/

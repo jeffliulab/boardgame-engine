@@ -1,0 +1,34 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "boardgame-engine"
+version = "0.1.0"
+description = "Boardgame Series：从井字棋到围棋的博弈算法学习项目（搜索派与自对弈派两条路）"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Jeff Liu" }]
+requires-python = ">=3.10"
+
+# S1「地基」全部只用标准库，任何机器 clone 下来就能跑。
+# 需要 numpy / torch 的是 S2 起的神经网络部分，装在 extras 里。
+dependencies = []
+
+[project.optional-dependencies]
+nn = ["numpy>=1.24", "torch>=2.0"]
+dev = ["pytest>=7.0"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/boardgame"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+# 默认不跑 slow：那些是"把同一件事用最笨的办法再算一遍"的全量对拍。
+# 井字棋这一档实测约 3 秒，但棋盘一大就会失控，所以从一开始就分开。
+# 改动搜索核心、发版前必须跑一次：pytest -m slow
+addopts = "-m 'not slow'"
+markers = [
+    "slow: 全量对拍类测试，默认跳过（pytest -m slow 单独跑）",
+]
