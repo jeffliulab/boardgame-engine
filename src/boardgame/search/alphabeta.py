@@ -19,7 +19,7 @@ from typing import Any, Sequence
 
 from .scores import NEG_INF, POS_INF, terminal_score
 from .stats import SearchStats
-from .types import Evaluator, MoveOrder
+from .types import Evaluator, MoveOrder, MoveProvider
 
 
 def alphabeta(
@@ -30,6 +30,7 @@ def alphabeta(
     *,
     evaluate: Evaluator | None = None,
     order: MoveOrder | None = None,
+    candidates: MoveProvider | None = None,
     stats: SearchStats | None = None,
     ply: int = 0,
 ) -> int:
@@ -52,7 +53,9 @@ def alphabeta(
             stats.leaves += 1
         return evaluate(pos) if evaluate is not None else 0
 
-    moves: Sequence[Any] = pos.legal_moves()
+    moves: Sequence[Any] = (
+        candidates(pos, ply) if candidates is not None else pos.legal_moves()
+    )
     if order is not None:
         moves = order(pos, moves, ply)
 
@@ -67,6 +70,7 @@ def alphabeta(
             -alpha,
             evaluate=evaluate,
             order=order,
+            candidates=candidates,
             stats=stats,
             ply=ply + 1,
         )
@@ -91,6 +95,7 @@ def alphabeta_root(
     *,
     evaluate: Evaluator | None = None,
     order: MoveOrder | None = None,
+    candidates: MoveProvider | None = None,
     stats: SearchStats | None = None,
     exact: bool = True,
 ) -> list[tuple[Any, int]]:
@@ -112,7 +117,9 @@ def alphabeta_root(
             stats.leaves += 1
         return []
 
-    moves: Sequence[Any] = pos.legal_moves()
+    moves: Sequence[Any] = (
+        candidates(pos, 0) if candidates is not None else pos.legal_moves()
+    )
     if order is not None:
         moves = order(pos, moves, 0)
 
@@ -131,6 +138,7 @@ def alphabeta_root(
             child_beta,
             evaluate=evaluate,
             order=order,
+            candidates=candidates,
             stats=stats,
             ply=1,
         )

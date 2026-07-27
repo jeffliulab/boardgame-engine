@@ -20,7 +20,7 @@ from typing import Any, Sequence
 from .scores import NEG_INF, POS_INF, terminal_score
 from .stats import SearchStats
 from .transposition import Bound, TranspositionTable
-from .types import Evaluator, MoveOrder
+from .types import Evaluator, MoveOrder, MoveProvider
 
 
 def alphabeta_tt(
@@ -32,6 +32,7 @@ def alphabeta_tt(
     table: TranspositionTable,
     evaluate: Evaluator | None = None,
     order: MoveOrder | None = None,
+    candidates: MoveProvider | None = None,
     stats: SearchStats | None = None,
     ply: int = 0,
 ) -> int:
@@ -60,7 +61,9 @@ def alphabeta_tt(
         return evaluate(pos) if evaluate is not None else 0
 
     # ---- 2. 排序：表里记的最佳走法排最前 ----
-    moves: Sequence[Any] = pos.legal_moves()
+    moves: Sequence[Any] = (
+        candidates(pos, ply) if candidates is not None else pos.legal_moves()
+    )
     if order is not None:
         moves = order(pos, moves, ply)
     if cached_move is not None and cached_move in moves:
@@ -78,6 +81,7 @@ def alphabeta_tt(
             table=table,
             evaluate=evaluate,
             order=order,
+            candidates=candidates,
             stats=stats,
             ply=ply + 1,
         )
@@ -112,6 +116,7 @@ def alphabeta_tt_root(
     table: TranspositionTable,
     evaluate: Evaluator | None = None,
     order: MoveOrder | None = None,
+    candidates: MoveProvider | None = None,
     stats: SearchStats | None = None,
 ) -> list[tuple[Any, int]]:
     """算出根节点每个走法的**精确**分数，按分数从高到低排。
@@ -126,8 +131,9 @@ def alphabeta_tt_root(
             stats.leaves += 1
         return []
 
+    root_moves = candidates(pos, 0) if candidates is not None else pos.legal_moves()
     scored: list[tuple[Any, int]] = []
-    for move in pos.legal_moves():
+    for move in root_moves:
         pos.make(move)
         score = -alphabeta_tt(
             pos,
@@ -137,6 +143,7 @@ def alphabeta_tt_root(
             table=table,
             evaluate=evaluate,
             order=order,
+            candidates=candidates,
             stats=stats,
             ply=1,
         )
