@@ -8,7 +8,7 @@ S2 第 2 章把纯 MCTS 输棋的责任判给了**估值**——随机模拟读�
 
     表 1  价值头 vs 随机模拟，考同一批已知答案的局面（第 2 章表 1 的续集）
     表 2  策略头和老师的一致率（top-1 / top-5）
-    表 3  对打：只看策略头、完全不搜索的网络，打随机、打传统引擎
+    表 3  对打：只看策略头、完全不搜索的网络，打随机、打第 2 章的纯 MCTS、打传统引擎
 
 ⛔ 表 1 和表 2 都只说明「学得像不像」，**唯一的棋力判据是表 3**。
 
@@ -35,7 +35,13 @@ from ..nets.dataset import replay_all
 from ..nets.generate import DEFAULT_OUTPUT, load
 from ..nets.player import PolicyNetFactory, PolicyNetPlayer, load_net
 from ..nets.train import DEFAULT_CHECKPOINT, HOLDOUT_SHARE, SEED, evaluate, pack
-from .mcts_wall import CLASSIC_DEPTH, CLASSIC_TIME, ClassicFactory
+from .mcts_wall import (
+    CLASSIC_DEPTH,
+    CLASSIC_TIME,
+    SIMULATIONS,
+    ClassicFactory,
+    NaiveMctsFactory,
+)
 from .positions import known_cases
 
 #: 随机模拟那一列取多少样本。⛔ 必须和第 2 章一致，否则两栏不可比。
@@ -142,8 +148,12 @@ def match_table(checkpoint: Path, games: int, workers: int | None) -> str:
         f"{'对手':<24}{'战绩':>16}{'得分率':>9}{'95% 区间':>18}",
         "-" * 70,
     ]
+    # ⚠️ 中间那个对手是有意加的。第 2 章的纯 MCTS 对传统引擎是 0/200；
+    #    如果这一章的网络也是 0/200，光看这一栏根本说不出"比第 2 章强"。
+    #    让两者直接打一场，才有一个能分辨的判据。
     opponents = [
         ("随机落子", RandomFactory()),
+        (f"第2章纯 MCTS（{SIMULATIONS:,} 次模拟）", NaiveMctsFactory()),
         (f"传统引擎 depth{CLASSIC_DEPTH}/{CLASSIC_TIME}s", ClassicFactory()),
     ]
     for label, factory in opponents:

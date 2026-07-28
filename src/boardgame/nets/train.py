@@ -62,7 +62,12 @@ VALUE_WEIGHT = 1.0
 #: L2 正则强度。AlphaGo Zero 用 1e-4。
 WEIGHT_DECAY = 1e-4
 
-#: 切分和初始化的种子。固定它，同一份数据两次训练必须给出同样的曲线。
+#: 切分和初始化的种子。固定它，**同一台机器、同一个设备上**两次训练给出同样的曲线。
+#:
+#: ⚠️ 跨设备不保证。打乱批次用的是 `torch.randperm`，它跑在张量所在的设备上，
+#: 而 CPU 和 CUDA 是两套随机数发生器——同一个种子给出的排列不一样。
+#: 卷积在 cuDNN 下的算法选择也可能不同。所以"可复现"这句话的准确说法是：
+#: **同机同设备可复现**；跨机器要复现的是结论（命中率、胜率），不是逐位相同的曲线。
 SEED = 20260728
 
 DEFAULT_CHECKPOINT = Path("checkpoints/s2-ch3-policy-value.pt")
@@ -96,6 +101,24 @@ def pack(samples: list[Sample], rows: int, cols: int):
         torch.from_numpy(moves),
         torch.from_numpy(outcomes),
     )
+
+
+#: 整个数据集一次性搬上显存的上限（字节）。超过就留在内存里逐批搬。
+#:
+#: 为什么值得这么做：15×15 的四层平面一条样本是 3.6 KB，十万条也才 360 MB，
+#: 显卡上放得下。放上去之后每一批都省掉一次主机到显存的搬运——
+#: 这个网络很小，训练时间里搬数据的占比反而是大头。
+#: 2 GB 这个门槛是拍的上限，只为防止将来数据集长大后把显存塞爆；
+#: ⛔ 它不是调出来的性能参数，别把它当成能调优的旋钮。
+MAX_RESIDENT_BYTES = 2 * 1024**3
+
+
+def to_device(data, device):
+    """数据集整体搬上设备；太大就原样留在内存里。"""
+    total = sum(item.numel() * item.element_size() for item in data)
+    if device.type != "cuda" or total > MAX_RESIDENT_BYTES:
+        return data
+    return tuple(item.to(device) for item in data)
 
 
 @dataclass
@@ -187,8 +210,8 @@ def train(
     )
 
     device = pick_device()
-    train_data = pack(train_samples, spec.rows, spec.cols)
-    holdout_data = pack(holdout_samples, spec.rows, spec.cols)
+    train_data = to_device(pack(train_samples, spec.rows, spec.cols), device)
+    holdout_data = to_device(pack(holdout_samples, spec.rows, spec.cols), device)
 
     config = NetConfig(rows=spec.rows, cols=spec.cols)
     model = PolicyValueNet(config).to(device)
@@ -210,7 +233,7 @@ def train(
     for epoch in range(1, epochs + 1):
         started = time.perf_counter()
         model.train()
-        order = torch.randperm(count)
+        order = torch.randperm(count, device=planes.device)
         sum_policy = sum_value = 0.0
         for start in range(0, count, batch):
             index = order[start : start + batch]
