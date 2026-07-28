@@ -293,7 +293,33 @@ PYTHONPATH=src python -m boardgame.bench.gomoku_match 128 8 equal-time
 PYTHONPATH=src python -m boardgame.bench.gomoku_match 128 8 equal-depth
 ```
 
-神经网络部分（S2 起）需要 `pip install -e ".[nn]"`。
+### 神经网络部分（S2 第 3 章起）
+
+前面的一切都只用标准库。从这里开始要装 torch：
+
+```bash
+python3 -m venv .venv
+# ⚠️ 显卡是 RTX 50 系（Blackwell / sm_120）时，必须走 cu128 的轮子，
+#    PyPI 上的默认包不带 sm_120，装上了也只能跑 CPU。
+.venv/bin/pip install --index-url https://download.pytorch.org/whl/cu128 torch
+.venv/bin/pip install -e ".[nn,dev]"
+
+# 验一下卡认出来了没有
+.venv/bin/python -c "import torch; print(torch.cuda.get_arch_list())"
+```
+
+没有显卡也能跑完 S2 第 3 章，只是训练慢一些——网络很小（几十万参数）。
+
+```bash
+# 造训练数据：传统引擎自对弈（纯 CPU，5000 局约 25 分钟 / 14 进程）
+PYTHONPATH=src python -m boardgame.nets.generate 5000
+
+# 训练双头网络（需要 torch）
+PYTHONPATH=src .venv/bin/python -m boardgame.nets.train
+
+# 跑分：价值头 vs 随机模拟、策略头命中率、策略头贪心对打
+PYTHONPATH=src .venv/bin/python -m boardgame.bench.policy_net 200
+```
 
 ---
 
