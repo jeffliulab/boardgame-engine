@@ -44,6 +44,7 @@ import torch
 from torch import nn
 
 from ..baselines.legacy_gomoku import LEGACY_SPEC
+from .augment import Augmenter
 from .dataset import PLANES, Sample, replay_all
 from .generate import DEFAULT_OUTPUT, load
 from .model import NetConfig, PolicyValueNet, masked_log_softmax
@@ -186,6 +187,7 @@ def train(
     records,
     spec,
     *,
+    augment: bool = True,
     epochs: int = DEFAULT_EPOCHS,
     batch: int = DEFAULT_BATCH,
     lr: float = DEFAULT_LR,
@@ -227,6 +229,12 @@ def train(
 
     planes, legal, moves, outcomes = train_data
     count = planes.shape[0]
+    # 对称增广：每一批现场随机取一种旋转/翻转（见 augment.py）。
+    # ⛔ 只作用在训练集上——留出集必须保持原样，否则量的是"变换后的题"，两次跑分不可比。
+    augmenter = Augmenter(spec.rows, spec.cols, planes.device) if augment else None
+    print(
+        f"对称增广：{'开（每批随机取 ' + str(len(augmenter)) + ' 种之一）' if augmenter else '关'}"
+    )
     history: list[EpochReport] = []
     best_top1 = -1.0
 
@@ -241,6 +249,10 @@ def train(
             m = legal[index].to(device, non_blocking=True)
             y = moves[index].to(device, non_blocking=True)
             z = outcomes[index].to(device, non_blocking=True)
+            if augmenter is not None:
+                # 价值目标不受变换影响：转盘子不改变谁会赢
+                choice = int(torch.randint(len(augmenter), (1,), device=x.device))
+                x, m, y = augmenter.apply(choice, x, m, y)
 
             logits, value = model(x)
             log_probs = masked_log_softmax(logits, m)
@@ -304,9 +316,19 @@ def train(
 def main() -> None:
     source = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_OUTPUT
     epochs = int(sys.argv[2]) if len(sys.argv) > 2 else DEFAULT_EPOCHS
+    # 第三个参数是消融开关：`noaug` 关掉对称增广，用来量它值多少。
+    augment = not (len(sys.argv) > 3 and sys.argv[3] == "noaug")
+    suffix = "" if augment else "-noaug"
     records = load(source)
     print(f"读入 {len(records)} 局棋谱 ← {source}")
-    train(records, LEGACY_SPEC, epochs=epochs)
+    train(
+        records,
+        LEGACY_SPEC,
+        augment=augment,
+        epochs=epochs,
+        checkpoint=DEFAULT_CHECKPOINT.with_stem(DEFAULT_CHECKPOINT.stem + suffix),
+        history_path=DEFAULT_HISTORY.with_stem(DEFAULT_HISTORY.stem + suffix),
+    )
 
 
 if __name__ == "__main__":
