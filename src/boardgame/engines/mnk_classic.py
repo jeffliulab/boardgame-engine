@@ -30,7 +30,7 @@ from ..games.mnk.spec import EMPTY, MnkSpec, opponent
 from ..search.alphabeta_tt import alphabeta_tt
 from ..search.scores import NEG_INF, WIN_THRESHOLD
 from ..search.stats import SearchStats
-from ..search.timeout import SearchTimeout, deadline_after
+from ..search.timeout import NodeLimitReached, SearchTimeout, deadline_after
 from ..search.timeout import check as check_deadline
 from ..search.transposition import TranspositionTable
 from .mnk_patterns import PatternEvaluator, score_line
@@ -254,8 +254,12 @@ class ClassicGomokuEngine:
         "last_stats",
         "last_vcf_hit",
         "vcf_timeouts",
+        "vcf_node_limits",
+        "vcf_nodes",
+        "last_vcf_nodes",
         "moves_played",
         "_deadline",
+        "_vcf_left",
     )
 
     def __init__(
@@ -267,6 +271,7 @@ class ClassicGomokuEngine:
         time_limit: float = DEFAULT_TIME_LIMIT,
         radius: int = DEFAULT_RADIUS,
         vcf_depth: int = DEFAULT_VCF_DEPTH,
+        vcf_nodes: int | None = None,
         table_bits: int = DEFAULT_TABLE_BITS,
     ) -> None:
         self.spec = spec
@@ -275,16 +280,30 @@ class ClassicGomokuEngine:
         self.time_limit = time_limit
         self.radius = radius
         self.vcf_depth = vcf_depth
+        #: 算杀最多展开多少个节点。`None` = 不限（只受深度和时限约束）。
+        #:
+        #: ⚠️ 为什么要有这个：VCF 的分支不像它看上去那么窄。
+        #: 「对手只有一个应手」保证的是**应手**唯一，不是**冲四点**唯一——
+        #: 一个满是三四的局面上，我方可选的冲四点能有几十个，深度 8 就是几十的 8 次方。
+        #: 时限能兜住它，但时限会让搜索不可复现（见 `search.timeout.NodeLimitReached`）。
+        #: 造训练数据要的是**可复现**的上限，所以这里给一个数节点的闸门。
+        self.vcf_nodes = vcf_nodes
         self.table = TranspositionTable(size_bits=table_bits)
         self.last_stats = SearchStats()
         #: 上一手是不是靠算杀找到的。用来统计 VCF 的贡献。
         self.last_vcf_hit = False
-        #: 算杀被时限掐掉过多少次。⛔ 这个数字大 = 算杀在爆炸，
+        #: 算杀被**时限**掐掉过多少次。⛔ 这个数字大 = 算杀在爆炸，
         #: 说明「深度不设限的 VCF」在当前局面分布上撑不住。
         self.vcf_timeouts = 0
-        #: 一共选过多少手。和上面那个一起看才有意义（比例）。
+        #: 算杀被**节点上限**掐掉过多少次。和上面那个分开记，才知道是哪个闸门在起作用。
+        self.vcf_node_limits = 0
+        #: 上一次算杀展开了多少节点。用来给 `vcf_nodes` 定值：
+        #: 先不设限跑一批棋，看这个数的分布，再挑一个盖住绝大多数的阈值。
+        self.last_vcf_nodes = 0
+        #: 一共选过多少手。和上面两个一起看才有意义（比例）。
         self.moves_played = 0
         self._deadline = 0.0
+        self._vcf_left = 0
 
     # -- 候选点与排序 --
 
@@ -318,16 +337,23 @@ class ClassicGomokuEngine:
         因为对手每一步只有一个合法应对，分支极窄，所以能算得比主搜索深得多。
         找到就返回第一手，找不到返回 None。
 
-        ⚠️ 「找不到」有**三种**可能，报结论时要分清：
+        ⚠️ 「找不到」有**四种**可能，报结论时要分清：
         ① 真的没有连续冲四杀；
         ② 有 VCT（冲四加活三）但没有纯 VCF——本函数不找 VCT；
         ③ **时间用完了**。深度不设限的算杀在四三满盘的局面上会炸，
            所以必须给它一个 deadline，超时就当作「这一手没找到」。
+        ④ **节点数用完了**（只在设了 `vcf_nodes` 时才可能）。
+           和③是同一件事的两种闸门：③跟着钟走、④跟着工作量走。
         """
+        self._vcf_left = self.vcf_nodes if self.vcf_nodes is not None else -1
+        self.last_vcf_nodes = 0
         try:
             return self._vcf(
                 pos, player, self.vcf_depth if depth is None else depth, deadline
             )
+        except NodeLimitReached:
+            self.vcf_node_limits += 1
+            return None
         except SearchTimeout:
             self.vcf_timeouts += 1
             return None
@@ -336,6 +362,14 @@ class ClassicGomokuEngine:
         self, pos: MnkPosition, player: int, depth: int, deadline: float | None = None
     ) -> int | None:
         check_deadline(deadline)
+        # -1 = 不限；否则每进一个节点扣一个额度，扣光就停。
+        # ⚠️ 先扣额度再记数：被拒之门外的那个节点不算"展开过"，
+        #    否则 last_vcf_nodes 会永远比上限多 1，看着像闸门没生效。
+        if self._vcf_left >= 0:
+            if self._vcf_left == 0:
+                raise NodeLimitReached
+            self._vcf_left -= 1
+        self.last_vcf_nodes += 1
         if depth <= 0:
             return None
         other = opponent(player)

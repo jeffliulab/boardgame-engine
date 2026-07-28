@@ -28,17 +28,19 @@ from ..arena.parallel import default_workers, play_match_parallel
 from ..arena.player import MctsPlayer
 from ..arena.referee import random_openings
 from ..baselines.legacy_gomoku import LEGACY_SPEC
-from ..engines.mnk_classic import ClassicGomokuPlayer, neighbourhood
+from ..baselines.opponent import BASELINE_DEPTH, BASELINE_TIME, BaselineFactory
+from ..engines.mnk_classic import neighbourhood
 from ..games.mnk import EMPTY, MnkPosition
-from ..games.mnk.spec import BLACK
+from .positions import known_cases
 from ..search.mcts import MCTS
 
 #: MCTS 每手跑多少次模拟。⛔ 两个变体必须相同，否则量的是预算不是方法。
 SIMULATIONS = 2_000
 
-#: 传统引擎的档位。和 S2 第 0–1 章一致，参数已冻结。
-CLASSIC_DEPTH = 4
-CLASSIC_TIME = 1.0
+#: 传统引擎的档位。⛔ 单一真相在 `baselines.opponent`，这里只做转发，
+#: 别在这里改数字（见那个模块顶上的说明）。
+CLASSIC_DEPTH = BASELINE_DEPTH
+CLASSIC_TIME = BASELINE_TIME
 
 
 def near(pos, ply):
@@ -69,13 +71,8 @@ class PrunedMctsFactory:
         )
 
 
-class ClassicFactory:
-    __slots__ = ()
-
-    def __call__(self, seed: int):
-        return ClassicGomokuPlayer(
-            LEGACY_SPEC, depth=CLASSIC_DEPTH, time_limit=CLASSIC_TIME
-        )
+#: 基准对手工厂。定义在 `baselines.opponent`，这里只起个本地名字。
+ClassicFactory = BaselineFactory
 
 
 def rollout_signal_table(samples: int = 1_500) -> str:
@@ -83,21 +80,6 @@ def rollout_signal_table(samples: int = 1_500) -> str:
 
     这是嫌疑②的直接证据：拿几个**真实价值已知**的局面，看随机模拟读出多少。
     """
-
-    def place(black=(), white=(), turn=BLACK):
-        pos = MnkPosition(LEGACY_SPEC)
-        squares = []
-        for row, col in black:
-            square = LEGACY_SPEC.square(row, col)
-            pos.cells[square] = BLACK
-            squares.append(square)
-        for row, col in white:
-            square = LEGACY_SPEC.square(row, col)
-            pos.cells[square] = 3 - BLACK
-            squares.append(square)
-        pos._history = squares
-        pos._side = turn
-        return pos
 
     def winrate(pos, player, seed=7):
         rng = random.Random(seed)
@@ -113,25 +95,16 @@ def rollout_signal_table(samples: int = 1_500) -> str:
                 score += 0.5
         return score / samples
 
-    cases = [
-        ("黑活四，轮到黑", place(black=[(7, c) for c in range(4, 8)]), BLACK, "必胜 100%"),
-        ("黑活三，轮到黑", place(black=[(7, c) for c in range(5, 8)]), BLACK, "大优"),
-        ("盘上只有一子", place(black=[(7, 7)], turn=3 - BLACK), BLACK, "约略均势"),
-        (
-            "白活四，轮到黑",
-            place(white=[(7, c) for c in range(4, 8)], turn=BLACK),
-            BLACK,
-            "必败 0%",
-        ),
-    ]
+    cases = known_cases(LEGACY_SPEC)
     lines = [
         f"【表 1】随机模拟读出的胜率 vs 局面的真实价值（每格 {samples:,} 次模拟）",
         "",
         f"{'局面':<20}{'真实价值':>12}{'随机模拟读数':>14}",
         "-" * 48,
     ]
-    for name, pos, player, truth in cases:
-        lines.append(f"{name:<20}{truth:>12}{winrate(pos, player):>13.1%}")
+    for case in cases:
+        read = winrate(case.position, case.player)
+        lines.append(f"{case.name:<20}{case.truth:>12}{read:>13.1%}")
     lines.append("")
     lines.append("排序是对的，但**量程被压扁了**：100% 必胜只读出七成多，0% 必败读出两成多。")
     lines.append("MCTS 不需要准确的价值，只需要排序正确——所以这不是致命伤，")

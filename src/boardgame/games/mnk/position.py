@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from typing import Iterator, Sequence
+from typing import Any, Iterator, Sequence
 
 from ...game import DRAW, LOSS, WIN
 from .spec import BLACK, DIRECTIONS, EMPTY, FIRST_PLAYER, WHITE, MnkSpec, opponent
@@ -205,3 +205,69 @@ class MnkPosition:
             f"<MnkPosition {self.spec.label()} ply={self.ply} "
             f"side={self._side} winner={self._winner}>"
         )
+
+
+def from_stones(
+    spec: MnkSpec,
+    *,
+    black: Sequence[Any] = (),
+    white: Sequence[Any] = (),
+    side_to_move: int = FIRST_PLAYER,
+    last_move: Any = None,
+) -> MnkPosition:
+    """直接摆一个局面出来（测试和跑分用）。
+
+    `black` / `white` 里可以写格子编号，也可以写 `(行, 列)`。
+
+    ⚠️ **摆出来的局面没有真实的落子历史**。`_history` 只被填成「盘上这些格子」，
+    次序是编造的（`last_move` 若给了就排在最后），目的只有两个：
+    让 `ply` 数得对（终局判定要用），让「上一手」那层输入平面有个来源。
+    ⛔ 所以在摆出来的局面上**不许 `unmake` 到 setup 之前**——搜索和模拟自己
+    make 几步再 unmake 几步是安全的，往回退过头就会得到一个假局面。
+
+    哈希和胜负是**重新算的**，不是抄来的：
+    直接改 `cells` 而不同步这两样，是一个不报错但会毁掉置换表的 bug。
+    """
+    pos = MnkPosition(spec)
+    squares: list[int] = []
+
+    def to_square(item: Any) -> int:
+        if isinstance(item, tuple):
+            return spec.square(*item)
+        return int(item)
+
+    for group, piece in ((black, BLACK), (white, WHITE)):
+        for item in group:
+            square = to_square(item)
+            if pos.cells[square] != EMPTY:
+                raise ValueError(f"格子 {square} 被摆了两次")
+            pos.cells[square] = piece
+            squares.append(square)
+
+    if last_move is not None:
+        target = to_square(last_move)
+        if target not in squares:
+            raise ValueError(f"last_move={target} 不在摆好的子里")
+        squares.remove(target)
+        squares.append(target)
+
+    pos._history = squares
+    pos._side = side_to_move
+    # ⚠️ 不能直接用 rebuild_hash()：它是按「已走步数的奇偶」推轮次的，
+    #    而摆出来的局面里子数和轮次可以对不上（比如盘上只有黑子却轮到黑走）。
+    #    这里按 side_to_move 显式算。
+    table = pos._zobrist_table
+    value = 0
+    for square, piece in enumerate(pos.cells):
+        if piece != EMPTY:
+            value ^= table.piece_key(square, piece)
+    if side_to_move != FIRST_PLAYER:
+        value ^= table.side_key
+    pos._hash = value
+    # 胜负要按盘面重算：任何一方已经连成 k 个，这就是个终局局面
+    pos._winner = EMPTY
+    for square, piece in enumerate(pos.cells):
+        if piece != EMPTY and wins_at(spec, pos.cells, square, piece):
+            pos._winner = piece
+            break
+    return pos
