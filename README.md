@@ -10,7 +10,7 @@
 
 这个仓把两条路都实现一遍，最后**在五子棋上让它们正面对打**。
 
-配套教程写在 [jeffliulab.com 的轻项目站](https://jeffliulab.com)「棋类博弈」大类下。
+配套教程写在 [yanshirobotics.com](https://yanshirobotics.com) 的轻项目栏目「棋类博弈」大类下。
 
 ---
 
