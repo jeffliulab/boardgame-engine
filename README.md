@@ -1,414 +1,129 @@
+[![Language: English](https://img.shields.io/badge/Language-English-2f81f7?style=flat-square)](README.md) [![语言: 简体中文](https://img.shields.io/badge/语言-简体中文-e67e22?style=flat-square)](README_zh.md)
+
 # Boardgame Engine
 
-从井字棋到围棋，把棋类 AI 的两条技术路线各走一遍——**每一步都有可复现的数字，
-每一版都能和上一版直接对打出胜率**。
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
+[![PyTorch](https://img.shields.io/badge/PyTorch-optional-ee4c2c?style=flat-square&logo=pytorch&logoColor=white)](pyproject.toml)
+[![Tests](https://img.shields.io/badge/tests-280%20passing-2ea043?style=flat-square)](tests/)
+[![Status](https://img.shields.io/badge/status-in%20progress-e67e22?style=flat-square)](#course)
+[![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 
-棋类 AI 历史上分出过两条路：
+Board-game AI took two different roads. One is **searching deeper** — alpha-beta
+with a steadily better evaluation function, the road chess took, ending at NNUE.
+The other is **guessing better** — Monte Carlo tree search with a network trained
+by self-play, the road Go took, ending at AlphaZero. This repository walks both,
+one chapter at a time, and finishes by playing them against each other on gomoku.
 
-- **想得深**：alpha-beta 搜索 + 越来越好的局面评估函数。国际象棋走通的路，终点是 NNUE。
-- **猜得准**：蒙特卡洛树搜索 + 自己跟自己下棋学出来的神经网络。围棋走通的路，终点是 AlphaZero。
+Every claim here is backed by a number you can reproduce, because the interesting
+part of this subject is not that an engine plays chess — it is *how you prove one
+version is stronger than the last*.
 
-这个仓把两条路都实现一遍，最后**在五子棋上让它们正面对打**。
+## Key features
 
-配套教程写在 [yanshirobotics.com](https://yanshirobotics.com) 的轻项目栏目「棋类博弈」大类下。
+- **One kernel, many games.** Tic-tac-toe is (3,3,3) and gomoku is (15,15,5) —
+  the same m,n,k code with different parameters, so board size is never hardcoded.
+- **Correctness by cross-check, not by eyeballing.** Alpha-beta must equal plain
+  minimax bit for bit; the transposition table must not change a single answer;
+  incremental hashes must equal a full recompute after ten thousand moves.
+- **Instruments calibrated before use.** Elo intervals and SPRT were fed data with
+  known answers first — measured α of 4.0% against a promised 5%.
+- **Failures stay in the record.** A withdrawn +75 Elo result, a wrong suspect in
+  an ablation, and a metric that turned out to be misleading are all written up.
 
----
+## Measured results
 
-## 课程与进度
+Full tables, including the bench command behind each one, are in
+**[docs/RESULTS.md](docs/RESULTS.md)**. A few that set the tone:
 
-| 系列 | 焦点 | 状态 |
+Tic-tac-toe is solved exhaustively and agrees with the published figures — 5,478
+reachable positions, 549,946 game-tree nodes, game value a draw. Turning off the
+transposition table's verification key gets 0.5% of positions wrong even with a
+million slots at 0.2% occupancy, silently. And a gomoku policy network that does
+no search at all — one forward pass per move — scores 19.0% against the classic
+engine that shut out pure MCTS 200-0.
+
+## Course
+
+Chapters are written up as a tutorial series on
+[yanshirobotics.com](https://yanshirobotics.com) under 棋类博弈.
+
+| Series | Focus | Status |
 |---|---|---|
-| **S1 · 地基** | 博弈搜索的基本功，全部在井字棋和小棋盘上讲透 | ✅ 六章完成（代码 + 验收 + 教程正文） |
-| **S2 · 五子棋** | 自对弈强化学习：AlphaZero 范式从零到有 | 🚧 第 0–3 章完成（代码 + 验收 + 正文） |
-| **S3 · 国际象棋** | 把搜索深度和评估精度推到极限，终点 NNUE | ⬜ 未开始，**依赖已就绪**（`anima-chess` 0.1.0 已交付） |
-| **S4 · 围棋** | 规模与效率：围棋的新问题 + 怎么把 AlphaZero 做便宜 | ⬜ 未开始 |
-| **SS1 · 对决** | 知识蒸馏 + 跨范式选型方法论 | ⬜ 未开始 |
-
-### S2 · 五子棋（8 章）
-
-| 章 | 内容 | 状态 |
-|---|---|---|
-| 0 | 从井字棋放大到五子棋：接上传统引擎当基准对手 | ✅ 代码与验收完成 |
-| 1 | 传统派引擎：增量评估、邻域裁剪、VCF 算杀、置换表（**+87 Elo**） | ✅ 完成 |
-| 2 | 纯 MCTS 撞墙：两个嫌疑做完消融才发现押错了 | ✅ 完成 |
-| 3 | 神经网络怎么看棋盘：不搜索的策略头对传统引擎 **19.0%**（第2章是 0.0%） | ✅ 完成 |
-| 4 | 把网络接进搜索（PUCT） | ⬜ |
-| 5 | 自对弈强化学习闭环 | ⬜ |
-| 6 | 放大与省钱：9×9 → 15×15、Gumbel | ⬜ |
-| 7 | 结项报告 | ⬜ |
-
-### S1 · 地基（6 章）
-
-| 章 | 内容 | 状态 |
-|---|---|---|
-| 0 | 棋类 AI 的坐标系：博弈树、复杂度、哪些游戏已被解 | ✅ 穷举证据已产出 |
-| 1 | 局面怎么表示，棋怎么落怎么悔：m,n,k 内核 + Zobrist 哈希 | ✅ |
-| 2 | Minimax 与 Alpha-Beta：剪枝为什么不改变答案 | ✅ |
-| 3 | 置换表与哈希 | ✅ |
-| 4 | 蒙特卡洛树搜索骨架 | ✅ |
-| 5 | 怎么证明"变强了"：对战裁判、Elo、SPRT、跑分基准 | ✅ 量具已自检 |
-
-**S1 六章的代码、验收与教程正文全部完成。**
-
----
-
-## 已经量出来的数字
-
-全部可复现，跑法见下面「怎么跑」。
-
-**井字棋整棵博弈树**（`python -m boardgame.games.mnk` 相关脚本 / `pytest tests/test_mnk_census.py`）
-
-| 指标 | 实测 | 公开答案 |
-|---|---|---|
-| 可达局面数 | 5,478 | 5,478 ✅ |
-| 完整对局数 | 255,168 | 255,168 ✅ |
-| 博弈树节点数 | 549,946 | 549,946 ✅ |
-| 终局局面数 | 958（先手胜 626 / 后手胜 316 / 和 16） | 958 ✅ |
-| 博弈值 | **0（和棋）**，且九个开局点全部是和棋 | 和棋 ✅ |
-| 快实现 vs 参考实现分歧 | **0** | — |
-
-**走法排序对 alpha-beta 的影响**（`python -m boardgame.bench.ordering`）
-
-| 排序方式 | 节点数 | 叶子数 | 对纯搜索 | 首着截断率 |
-|---|---|---|---|---|
-| 纯 minimax（不剪枝） | 549,946 | 255,168 | 1/1 | — |
-| alpha-beta · 棋盘顺序 | 20,866 | 8,453 | 1/26 | 60.3% |
-| alpha-beta · 随机顺序（三个种子） | 16,078 ~ 17,895 | 6,347 ~ 6,978 | 约 1/33 | 约 70% |
-| alpha-beta · **完美排序（作弊）** | **1,892** | **641** | **1/291** | **100.0%** |
-
-理论上排序完美时叶子数是纯搜索的平方根量级：√255,168 ≈ 505，实测 641，同一量级。
-四行的博弈值全部为 0，**剪枝没有改变任何一个答案**。
-
-**Zobrist 哈希的碰撞实测**（5,478 个井字棋局面）
-
-64 位全宽下零碰撞（理论期望 8×10⁻¹³）。把指纹截短之后出现了一个值得记下来的结果：
-
-| 位宽 | Zobrist 实测 | 实测/理论 | SHA-256 对照 | 对照/理论 |
-|---|---|---|---|---|
-| 12 | 2,604 | 1.06 | 2,484 | 1.01 |
-| 14 | 972 | 1.18 | 842 | 1.02 |
-| 16 | 102 | **0.46** | 230 | 1.03 |
-| 20 | 31 | **2.17** | 16 | 1.12 |
-
-**Zobrist 的低位截断不服从生日模型，而且随种子剧烈波动**（16 位下换五个种子，实测/理论从 0.46
-跳到 3.38）；同一批局面换成非线性的 SHA-256 做对照就稳稳贴在 1.0 附近。
-原因是 Zobrist 是异或线性的：只要某几个随机数异或出来的值末尾带一串零，一整簇局面会同时撞在一起。
-
-→ 这条实测直接决定了置换表怎么设计：**低位只能用来选槽，不能用来判断"是不是同一个局面"，
-必须另存一份来自高位的校验键**（S1 第 3 章）。
-
-**置换表**（`python -m boardgame.bench.transposition`）
-
-| 配置 | 节点数 | 对不开表 | 可用命中率 | 槽位撞车率 |
-|---|---|---|---|---|
-| 纯 minimax | 549,946 | — | — | — |
-| alpha-beta 不开表 | 20,866 | 1/1 | — | — |
-| 开表 4,096 槽 | 6,167 | 1/3.4 | 27.7% | 21.6% |
-| 开表 100 万槽 | 5,473 | **1/3.8** | 31.5% | 0.1% |
-
-表大到装得下全部 5,478 个局面之后就不再变好——这就是"表该开多大"的依据。
-
-**⭐ 不带校验键会错多少**（全部 5,478 个局面逐个和不开表对答案）：
-
-| 表大小 | 校验键开 | 校验键关 |
-|---|---|---|
-| 256 槽 | 0（0.0%） | 3,999（**73.0%**） |
-| 4,096 槽 | 0（0.0%） | 2,298（**41.9%**） |
-| 65,536 槽 | 0（0.0%） | 131（2.4%） |
-| 1,048,576 槽 | 0（0.0%） | 29（**0.5%**） |
-
-注意最后一行：表开到一百万槽、占用率只有 0.2%，关掉校验键**仍然有 0.5% 的局面算错**。
-"表够大所以撞不上，校验可以省"是错的。而且程序不报错、大部分局面还是对的——
-这正是这类 bug 难查的原因。
-
-**MCTS**（`python -m boardgame.bench.mcts`）
-
-模拟次数 vs 走法质量（300 个非终局局面）：
-
-| 模拟次数 | 严格 = 最优（含步数） | **博弈结果不变** |
-|---|---|---|
-| 10 | 78.7% | 88.3% |
-| 200 | 96.0% | 98.7% |
-| 3,000 | 98.0% | **100.0%** |
-
-两列的差是 MCTS 的真实性质，不是 bug：**它的胜负信号只有 −1/0/+1，不带步数**，
-所以赢的时候未必挑最快的赢法。按局面类型拆开看，"结果不变"在必胜/和棋/必败三类上
-都是 100%，而"严格 = 最优"只在和棋那类是 100%（那类没有步数可比）。
-所以 MCTS 的硬验收口径是"不许把博弈结果下坏"，不是"和精确解表逐字相同"。
-
-一个把软肋暴露干净的局面（`. . . / O . X / . X .`，轮到 O）：只有走 2 和 8 能守和，
-**中心点 4 是输棋**。八个种子实测：200 次模拟对 1/8，1,000 次对 2/8，3,000 次对 8/8。
-1,000 次时六个走法的访问次数几乎是平的（223/213/197/131/131/105）——
-随机模拟的信号太弱，"输定了"和"能守和"在统计上分不开。这正是 S2 要接价值网络的理由。
-
-**基准对手**（`python -m boardgame.bench.baseline`）
-
-`legacy/` 里那份 294 行的传统五子棋引擎，是 S2 之后每一版神经网络引擎都要回来对打的参照系。
-先把它自己量清楚：
-
-| 项目 | 结果 |
-|---|---|
-| 三套规则实现对拍（它自己的 / 我们的快实现 / 我们的参考实现） | 400 局 **43,980 步零分歧** |
-| 自己一步杀 | ✅ |
-| 挡对手单个即杀点 | ✅ |
-| 应活三（不应会被做成挡不住的活四） | ✅ |
-| 对随机对局者 | 8 局全胜（黑白各 4） |
-| 每手耗时 | 中位 **0.24 秒**（一盘约 10 秒，单线程 400 局约 1.1 小时） |
-
-**⚠️ 一条被更正过的记录。** 项目初期把「对手同时有两个即杀点时它不堵、直接落进搜索」
-记成了一个待修的缺陷。**穷举之后确认不是**：白方形成活四后，黑方 225 格的每一手都试过，
-没有任何一手能让白方失去即杀点、也没有任何一手能让黑方自己先成五——那个局面本来就已经输了，
-堵不堵一样。所以原代码里 `len(threats) == 1` 的写法是对的。这条结论现在由测试守着，
-免得将来又被当成 bug 去「修」。
-
-**传统派引擎 vs 基准对手**（`python -m boardgame.bench.gomoku_match`）
-
-实验设计：**棋型表、分值、攻守权重逐条抄自基准对手，一个数都没改**，只换搜索侧
-（增量评估 + 置换表 + 走法排序 + VCF 算杀）。这样胜率差才能归因到搜索工程。
-
-同深度的墙上时间：
-
-| 深度 | 新引擎 | 基准对手 | 倍数 |
-|---|---|---|---|
-| 4 层 | 0.20s | 0.36s | 1.8× |
-| 6 层 | 0.55s | 3.07s | **5.6×** |
-| 8 层 | 0.56s（提前收敛） | 22.76s | — |
-
-两个口径的对打（两边时限相同、开局相同、先后手成对轮换）：
-
-| 口径 | 局数 | 战绩 | 得分率 | 和棋率 | 95% 区间 | 结论 |
-|---|---|---|---|---|---|---|
-| 等深度（都锁 4 层） | 400 | 161-89-150 | 51.4% | 22% | [−20, +40] | 未能证明有差别 |
-| **等时间**（都 1 秒，上限 8 层） | **400** | **247-4-149** | **62.3%** | 1% | **[+53, +123]** | **+87 Elo** |
-
-两行放在一起才是完整答案：等深度那行的区间已经收到 ±30，所以"没差别"是个**有意义的零结果**，
-不是局数不够。也就是说**这套工程的价值几乎全在"把速度换成深度"**——锁死深度时一分不值，
-给同样的时间值 +87 Elo。
-
-⚠️ 更早还有一个 +75 Elo 的结果，**已作废**：当时引擎的算杀不受时限管，在约 1.4% 的手上
-悄悄用掉了远超一秒的时间，而那是一场号称"等时间"的对打。修好之后重测，整场比赛
-从 134 分钟缩到 22 分钟（快 6 倍），引擎反而**更强**（+75 → +87）——
-那些无限跑的算杀是在浪费时间，不是在用它。详见 `docs` 与 commit `332da99`。
-
-**⭐ 第一次实验设计错了。** 等深度口径下两边深度上限都是 4 层，新引擎快出来的时间根本没处花——
-它只是提早算完然后停手。整个速度优势被实验设计扔掉了。等时间口径把上限放到 8 层，
-速度才转化成深度。**代码一行没错，错的是实验。**
-
-顺带实测到先手优势有多大（同一个引擎）：等时间 400 局**执黑 76%、执白 49%**，
-等深度 400 局**执黑 61%、执白 42%**——19 到 27 个百分点，五次独立测量无一例外。
-不做黑白轮换的话，多执几次黑就能刷出任意好看的"提升"。
-
-**纯 MCTS 撞墙**（`python -m boardgame.bench.mcts_wall`）
-
-把 S1 第4章的 MCTS 原样搬到 15×15：打随机 6-0-0，**打传统引擎 0 胜 0 和 200 负**。
-两个嫌疑必须分开，因为它们指向完全不同的解法：
-
-| 嫌疑 | 说法 | 消融结果 |
-|---|---|---|
-| ① 棋盘太宽 | 225 个合法点，2000 次模拟摊下去每个走法只轮到 **9.1 次**访问 | 修好（涨到 55.6 次）后胜率 **纹丝不动，仍是 0.0%** |
-| ② 模拟没信号 | 随机下到底的胜负说明不了当前谁占优 | 真实价值 [0,100] 被压进 **[26, 77]** |
-
-**我押的是①，押错了。**把一个真实存在的问题修好、指标涨了六倍、胜率一分没动——
-说明还有一道更靠前的墙。翻棋谱看得最清楚：
-
-```
-传统引擎(白)：(11,10) (10,11) (9,12) (8,13) (7,14)   ← 一条斜线，五手连成
-MCTS   (黑)：(8,8)  (14,8) (11,6) (8,9)  (5,2)      ← 撒得满盘都是
-```
-
-MCTS 的五手棋没有一手落在对手那条线上。两个变体的棋谱完全不同，却都在第 12 手结束——
-棋局长度完全由对手决定，**MCTS 连干扰都做不到**。
-
-墙在**估值**那一侧，不在搜索这一侧。这正是 AlphaZero 要动的地方：
-四个步骤一个不改，只把"随便下到底看胜率"换成一个学出来的判断。
-
-**监督热启动的双头网络**（`python -m boardgame.bench.policy_net 200`）
-
-数据是第1章那个传统引擎（depth 4 / 1 秒，一个参数没改）自对弈来的：
-**5000 局 / 92,737 条样本**，纯 CPU 14 进程 26.6 分钟，落盘 877 KB（存棋谱不存平面）。
-网络是 4 个残差块 × 64 通道、41.5 万参数。
-
-⛔ **策略头贪心对打**（各 200 局，先后手成对轮换，自由规则）。**完全不搜索**——一次前向推理：
-
-| 对手 | 战绩 | 得分率 | 95% 区间 | 耗时 |
-|---|---|---|---|---|
-| 随机落子 | 200-0-0 | 100.0% | [+727, +∞) | 0 秒 |
-| **第2章的纯 MCTS（2000 次模拟）** | **200-0-0** | 100.0% | [+727, +∞) | 109 秒 |
-| 传统引擎 depth4 / 1 秒 | **38-0-162** | **19.0%** | [−322, −196] | 117 秒 |
-
-第2章对传统引擎是 0.0%、一局没赢；这里是 19.0%、赢下 38 局，而且一步搜索都不做。
-这场对打只用了 117 秒，第2章那场是四十分钟。
-
-**对称增广的消融**（同样 60 轮、同样数据和种子，只差增广这一项）：
-
-| | 关增广 | 开增广 |
-|---|---|---|
-| 最好的 top-1 命中率 | 54.44%（第 10 轮） | **61.85%**（第 51 轮） |
-| 对应的 top-5 | 86.48% | **93.60%** |
-| 留出集策略损失（最低 → 第 60 轮） | 1.660 → **5.061**（发散） | 1.191 → 1.198（走平） |
-| 训练集策略损失（第 60 轮） | 0.0006（背下来了） | 0.892 |
-
-**⭐ 价值头：一个骗了人的聚合指标。** 留出集上平均绝对误差 0.855，
-而"一律猜 0"这条最蠢的基线是 1.000——读起来像什么都没学到。
-但在第2章那四个已知答案的局面上，它把必胜读成 **100.0%**（随机模拟 77.1%）、
-必败读成 **17.3%**（随机模拟 26.4%），第2章抱怨的"量程被压扁"没了。
-
-矛盾出在指标：标签只有 ±1，而开局局面的真实价值本来就接近 0，
-一个**完全正确**的价值头在那里输出 0 也要挨 1.0 的误差。
-换成符号正确率并按"这一手之后还有没有扰动手"切开：
-
-| | 样本数 | 符号正确率 | 平均绝对误差 |
-|---|---|---|---|
-| 后面没有扰动手 | 1,157 | **88.2%** | **0.295** |
-| 后面有扰动手 | 8,446 | 55.9% | 0.932 |
-
-这个切分本身有混淆（越靠近终局越不容易出现后续扰动，而收官局面本来就好判断），
-所以在每个手数档内又比了一次，差距处处存在：94.8 / 93.9 / 90.9 / 76.7 对 59.0 / 58.5 / 52.5 / 47.5。
-**所以价值头是好的，0.855 几乎全是标签噪声。**
-
-**⚠️ 一个把生成任务卡死的坑。** 为了让数据可复现，一开始把老师的时限设成无穷大、只留深度上限。
-5000 局跑到第 276 局卡死。实测那一手：盘上 20 子、邻域 92 点，
-VCF 算杀只展开 **1,919 个节点**却花了 **26.4 秒**——每秒 73 个。
-爆炸的不是节点数，是每个节点的**单价**（VCF 每个节点要重算邻域、再对邻域每点试落子，
-是候选点数的平方级）。教训：**"有深度上限"不等于"有时间上限"**；
-想要不看钟的上限，得数**工作量**。引擎因此加了 `vcf_nodes` 这个数节点的闸门。
-
-**量具自检**（`python -m boardgame.bench.arena`）
-
-在拿 Elo 和 SPRT 去量引擎之前，先喂它们已知答案的模拟数据，看能不能把答案还原出来。
-
-置信区间的实际覆盖率（宣称 95%，每格 600 场 × 400 局）：
-
-| 真实 Elo 差 | 和棋率 0% | 和棋率 30% |
-|---|---|---|
-| 0 | 95.0% | 94.0% |
-| 20 | 95.5% | 93.3% |
-| 50 | 94.7% | 95.2% |
-| 150 | 95.8% | 95.2% |
-
-SPRT 的实际错误率（`SPRT[0, 10]`，α=β=0.05，和棋率 30%，每行 400 次模拟）：
-
-| 真实 Elo | 接受 H1 | 接受 H0 | 平均局数 | 中位局数 |
-|---|---|---|---|---|
-| 0（H0 成立） | **4.0%** ← 承诺 α=5% | 96.0% | 4,281 | 3,414 |
-| 5（无所谓区间正中） | 48.0% | 52.0% | 7,525 | 6,112 |
-| 10（H1 成立） | **95.8%** ← 承诺 1−β=95% | 4.2% | 4,843 | 3,797 |
-| 50 | 100.0% | 0.0% | 544 | 534 |
-
-**要打多少局**（95% 置信、80% 功效）：
-
-| 目标 | 和棋率 0% | 和棋率 30% | 和棋率 60% |
-|---|---|---|---|
-| 100 Elo | 93 | 63 | 33 |
-| 50 Elo | 377 | 262 | 146 |
-| 20 Elo | 2,367 | 1,654 | 942 |
-| 5 Elo | 37,896 | 26,525 | 15,154 |
-
-⛔ 由此定下全项目的纪律：**常见的"打 200 局看胜率"只够检出 50 Elo 以上的差距**
-（200 局、和棋率 30% 的误差棒是 ±40 Elo）。小于这个量级的改动必须用 SPRT，
-或者老实写"未能证明变强"。
-
----
-
-## 怎么跑
-
-只要 Python 3.10+，**S1 全部只用标准库**，clone 下来就能跑。
+| S1 · Foundations | Search fundamentals, all on tic-tac-toe and small boards | 6 chapters done |
+| S2 · Gomoku | Self-play reinforcement learning, AlphaZero from scratch | chapters 0–3 done |
+| S3 · Chess | Search depth and evaluation accuracy, ending at NNUE | planned |
+| S4 · Go | Scale and efficiency | planned |
+| SS1 · Showdown | Knowledge distillation and cross-paradigm comparison | planned |
+
+## Installation
+
+Python 3.10+ and nothing else — S1 uses only the standard library.
 
 ```bash
-# 跑测试（默认约 35 秒，160 个）
-python -m pytest -q
-
-# 跑全量对拍：把同一件事用最笨的办法再算一遍（4 个，约 13 秒）
-python -m pytest -q -m slow
-
-# 走法排序跑分表
-PYTHONPATH=src python -m boardgame.bench.ordering
-
-# 置换表跑分 + 「不带校验键会错多少」对照实验（约 5 秒）
-PYTHONPATH=src python -m boardgame.bench.transposition
-
-# MCTS 收敛曲线 + 软肋演示（约 10 秒）
-PYTHONPATH=src python -m boardgame.bench.mcts
-
-# 量具自检：Elo 区间覆盖率 + SPRT 错误率 + 井字棋循环赛天梯（约 11 秒）
-PYTHONPATH=src python -m boardgame.bench.arena
-
-# 五子棋基准对手的能力卡：战术基本盘 + 测速 + 对随机（约 11 秒）
-PYTHONPATH=src python -m boardgame.bench.baseline
-
-# 纯 MCTS 撞墙：预算摊薄 + 模拟信号 + 两变体消融（200 局约 40 分钟 / 8 进程）
-PYTHONPATH=src python -m boardgame.bench.mcts_wall 200 8
-
-# 新引擎 vs 基准对手（并行；128 局约 12 分钟 / 8 进程）
-PYTHONPATH=src python -m boardgame.bench.gomoku_match 128 8 equal-time
-PYTHONPATH=src python -m boardgame.bench.gomoku_match 128 8 equal-depth
+git clone https://github.com/jeffliulab/boardgame-engine.git
+cd boardgame-engine
+python -m pytest -q                    # 280 tests, about 35 seconds
+python -m pytest -q -m slow            # 4 exhaustive cross-checks, about 13 seconds
 ```
 
-### 神经网络部分（S2 第 3 章起）
-
-前面的一切都只用标准库。从这里开始要装 torch：
+The neural-network chapters need PyTorch:
 
 ```bash
 python3 -m venv .venv
-# ⚠️ 显卡是 RTX 50 系（Blackwell / sm_120）时，必须走 cu128 的轮子，
-#    PyPI 上的默认包不带 sm_120，装上了也只能跑 CPU。
+# On RTX 50-series (Blackwell / sm_120) the cu128 wheel is required — the default
+# PyPI package has no sm_120 and will silently fall back to CPU.
 .venv/bin/pip install --index-url https://download.pytorch.org/whl/cu128 torch
 .venv/bin/pip install -e ".[nn,dev]"
-
-# 验一下卡认出来了没有
 .venv/bin/python -c "import torch; print(torch.cuda.get_arch_list())"
 ```
 
-没有显卡也能跑完 S2 第 3 章，只是训练慢一些——网络很小（几十万参数）。
+A GPU is not required — the network is small (about 415k parameters).
+
+## Running the benchmarks
+
+Each command prints the tables in [docs/RESULTS.md](docs/RESULTS.md).
 
 ```bash
-# 造训练数据：传统引擎自对弈（纯 CPU，5000 局约 25 分钟 / 14 进程）
-PYTHONPATH=src python -m boardgame.nets.generate 5000
-
-# 训练双头网络（需要 torch）
-PYTHONPATH=src .venv/bin/python -m boardgame.nets.train
-
-# 跑分：价值头 vs 随机模拟、策略头命中率、策略头贪心对打
-PYTHONPATH=src .venv/bin/python -m boardgame.bench.policy_net 200
+PYTHONPATH=src python -m boardgame.bench.ordering        # move ordering vs node count
+PYTHONPATH=src python -m boardgame.bench.transposition   # table sizes, and the cost of skipping verification
+PYTHONPATH=src python -m boardgame.bench.mcts            # MCTS convergence curve
+PYTHONPATH=src python -m boardgame.bench.arena           # Elo coverage, SPRT error rates
+PYTHONPATH=src python -m boardgame.bench.baseline        # gomoku baseline opponent capability card
+PYTHONPATH=src python -m boardgame.bench.mcts_wall 200 8 # why pure MCTS fails (~40 min)
+PYTHONPATH=src python -m boardgame.bench.gomoku_match 128 8 equal-time
 ```
 
----
+Neural-network chapters:
 
-## 这个仓的规矩
+```bash
+PYTHONPATH=src python -m boardgame.nets.generate 5000              # self-play data, CPU only, ~25 min
+PYTHONPATH=src .venv/bin/python -m boardgame.nets.train            # train the two-headed net
+PYTHONPATH=src .venv/bin/python -m boardgame.bench.policy_net 200  # evaluate it
+```
 
-**⛔ 一切结论必须有可复现的数字。**「下几盘看着对」不算验收。规则的正确性只认穷举和对拍，
-搜索的正确性只认"两个独立实现给出逐位相同的结果"，强度只认带置信区间的对打胜率。
+## House rules
 
-**⛔ 禁止硬编码。** 棋盘尺寸、连子数、长连算不算赢、随机种子——全都是具名参数或具名常量，
-不许散落在代码里。井字棋和五子棋是同一套代码的两组参数，这一条是硬性的。
+Conclusions need reproducible numbers; "I played a few games and it looked fine"
+is not acceptance. Rule correctness is settled by exhaustive enumeration or
+cross-checking against an independent implementation, search correctness by two
+implementations agreeing bit for bit, and strength only by win rates with
+confidence intervals. Any improvement the interval cannot separate from zero gets
+written up as *not shown to be stronger*.
 
-**⛔ 规则层不做取舍。** `legal_moves()` 只管规则允许什么。像"只看已有棋子附近"这种裁剪是引擎的
-判断，写在引擎里——混进规则层，规则层就没法被穷举验证了。
+Board size, k-in-a-row, overline rules and random seeds are named parameters or
+named constants, never literals scattered through the code. The rules layer makes
+no tradeoffs: `legal_moves()` answers only what the rules permit, so it stays
+exhaustively verifiable, and pruning heuristics live in the engines.
 
-**失败如实登记。** 没做成的实验进 `ARCHIVES/`，只留实验卡和证据，代码删掉（卡里记 commit）。
+Experiments that did not work go to `ARCHIVES/` with their experiment card and
+evidence; the code is deleted and the card records the commit.
 
----
+## Relationship to ANIMA
 
-## 和 ANIMA 的关系：三份国际象棋代码的边界
-
-本项目会出现第三份国际象棋引擎代码，边界必须写死，否则过半年谁也说不清哪份是对的：
-
-| 哪一份 | 住在哪 | 角色 | 谁改它 |
-|---|---|---|---|
-| 顾问引擎 | `anima-zero/services/boardgame_engine/chess_engine.py` | ANIMA 大脑调用的对局顾问 | ANIMA |
-| 世界对手 | `anima-zero/world/sim-chess/chess_bot.py` | sim-chess 世界自带的电脑对手 | ANIMA |
-| **教学版** | **本仓 `src/boardgame/games/chess/`** | **教程的实验载体** | **本仓** |
-
-前两份之间有一条 ⛔ 明确规则：**禁止去重合并**（那是有意的角色边界，杀掉服务不能让世界的对手也停）。
-本仓的第三份再加两条：
-
-- **教学版不回流。** 本仓的成果不往 ANIMA 里拷。ANIMA 将来要用，走 pip 依赖。
-- **规则层不重写。** S3 的走子生成器直接消费 MIT 的 `anima-chess`，本仓不再写一份。
-
-`legacy/` 下另有两份从 ANIMA 拷来的起点代码，说明见 [legacy/README.md](legacy/README.md)。
-
----
-
-## 授权
-
-MIT，见 [LICENSE](LICENSE)。
+A third copy of chess code appears here, so the boundary is written down: the
+advisor engine and the sim-chess opponent both live in `anima-zero` and are
+deliberately **not** deduplicated, while the teaching version in this repository
+is the one used by the tutorials. The teaching version never flows back into
+ANIMA, and S3 consumes the MIT-licensed `anima-chess` rather than writing another
+move generator. Two frozen starting-point engines under `legacy/` are documented
+in [legacy/README.md](legacy/README.md).
