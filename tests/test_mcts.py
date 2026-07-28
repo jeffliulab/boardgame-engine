@@ -305,3 +305,70 @@ def test_terminal_position_is_rejected() -> None:
     assert pos.is_terminal()
     with pytest.raises(ValueError):
         MCTS(simulations=10).search(pos)
+
+
+# ---- 5. 候选点钩子（S2 第2章）------------------------------------------------
+
+
+def test_candidates_hook_restricts_both_tree_and_rollout() -> None:
+    """候选点生成器要同时管住树的展开**和**随机模拟。
+
+    只管树不管模拟的话，模拟还是会跑遍全盘——而模拟才是 MCTS 的大头开销。
+    """
+    from boardgame.games.mnk import MnkSpec
+
+    spec = MnkSpec(9, 9, 5)
+    pos = MnkPosition(spec)
+    for square in (40, 41, 31):
+        pos.make(square)
+
+    allowed = sorted(pos.legal_moves())[:6]
+
+    def only_six(position, ply):
+        return [m for m in allowed if position.cells[m] == 0] or position.legal_moves()
+
+    engine = MCTS(simulations=200, seed=1, candidates=only_six)
+    move = engine.search(pos)
+    assert move in allowed, "选出的一手不在候选点里，说明树没走这个钩子"
+    # 根节点的孩子数不该超过候选点数
+    assert len(engine.last_stats.root_visits) <= len(allowed)
+
+
+def test_candidates_hook_concentrates_the_budget() -> None:
+    """⭐ 这个钩子存在的理由：把同样的预算摊到少得多的走法上。
+
+    15×15 开局有 225 个合法点，2000 次模拟摊下去每个走法只轮到个位数——
+    统计上什么也分不出来。限制到邻域之后，同样的预算才落到有意义的点上。
+    """
+    from boardgame.engines.mnk_classic import neighbourhood
+    from boardgame.games.mnk import MnkSpec
+
+    spec = MnkSpec(15, 15, 5)
+    pos = MnkPosition(spec)
+    for square in (112, 113, 97, 98, 127):
+        pos.make(square)
+
+    def near(position, ply):
+        return neighbourhood(position, 2)
+
+    wide = MCTS(simulations=600, seed=1)
+    wide.search(pos)
+    narrow = MCTS(simulations=600, seed=1, candidates=near)
+    narrow.search(pos)
+
+    wide_avg = sum(wide.last_stats.root_visits.values()) / len(wide.last_stats.root_visits)
+    narrow_avg = sum(narrow.last_stats.root_visits.values()) / len(
+        narrow.last_stats.root_visits
+    )
+    assert len(narrow.last_stats.root_visits) < len(wide.last_stats.root_visits)
+    assert narrow_avg > wide_avg * 1.5, (
+        f"裁剪之后平均访问只从 {wide_avg:.1f} 涨到 {narrow_avg:.1f}，预算没集中起来"
+    )
+
+
+def test_no_candidates_hook_means_no_behaviour_change() -> None:
+    """⛔ 不给钩子时，S1 第4章那些结论必须原样成立。"""
+    pos = MnkPosition(TIC_TAC_TOE)
+    first = MCTS(simulations=300, seed=7).search(pos)
+    second = MCTS(simulations=300, seed=7, candidates=None).search(pos)
+    assert first == second

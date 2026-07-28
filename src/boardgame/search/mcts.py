@@ -38,6 +38,8 @@ import random
 from dataclasses import dataclass, field
 from typing import Any
 
+from .types import MoveProvider
+
 #: UCB 里探索项的系数。sqrt(2) 是奖励落在 [0,1] 时的经典取值；
 #: 我们的胜负是 -1/0/+1（跨度 2），所以默认值按同样的道理放大一倍。
 DEFAULT_EXPLORATION = math.sqrt(2.0) * 2.0
@@ -130,9 +132,25 @@ class MCTS:
         最后选哪一手：
         `"visits"` 挑访问次数最多的（业界默认，抗噪声）；
         `"value"`  挑平均分最高的（更容易被少数几次幸运模拟带偏）。
+    candidates
+        候选点生成器（见 `search.types.MoveProvider`）。**树的展开和随机模拟都用它。**
+        不给就用 `pos.legal_moves()` 的全部走法。
+
+        ⚠️ 这个口子在五子棋上是生死攸关的：15×15 开局有 225 个合法点，
+        2000 次模拟摊下去每个走法只轮到 **9 次**——统计上什么也分不出来。
+        限制到已有棋子附近之后，同样的预算才落到有意义的少数点上。
+        代价和 alpha-beta 那边一样：**它会漏解**，不是剪枝。
     """
 
-    __slots__ = ("simulations", "exploration", "seed", "final_choice", "_rng", "last_stats")
+    __slots__ = (
+        "simulations",
+        "exploration",
+        "seed",
+        "final_choice",
+        "candidates",
+        "_rng",
+        "last_stats",
+    )
 
     def __init__(
         self,
@@ -141,6 +159,7 @@ class MCTS:
         exploration: float = DEFAULT_EXPLORATION,
         seed: int = 0,
         final_choice: str = "visits",
+        candidates: MoveProvider | None = None,
     ) -> None:
         if simulations < 1:
             raise ValueError(f"模拟次数至少是 1，收到 {simulations}")
@@ -150,6 +169,7 @@ class MCTS:
         self.exploration = exploration
         self.seed = seed
         self.final_choice = final_choice
+        self.candidates = candidates
         self._rng = random.Random(seed)
         self.last_stats = MctsStats()
 
@@ -167,7 +187,7 @@ class MCTS:
             raise ValueError("终局局面没有可选的走法")
 
         stats = MctsStats(simulations=self.simulations)
-        root = Node(move=None, parent=None, untried=list(pos.legal_moves()))
+        root = Node(move=None, parent=None, untried=list(self._moves(pos, 0)))
         stats.nodes = 1
 
         for _ in range(self.simulations):
@@ -185,7 +205,7 @@ class MCTS:
                 move = node.untried.pop(self._rng.randrange(len(node.untried)))
                 pos.make(move)
                 depth += 1
-                child = Node(move=move, parent=node, untried=list(pos.legal_moves()))
+                child = Node(move=move, parent=node, untried=list(self._moves(pos, depth)))
                 node.children.append(child)
                 node = child
                 stats.nodes += 1
@@ -224,6 +244,12 @@ class MCTS:
             best = max(root.children, key=lambda c: (-c.mean_value, c.visits))
         return best.move
 
+    def _moves(self, pos: Any, ply: int):
+        """这一层愿意考虑的走法。不给候选点生成器时就是全部合法走法。"""
+        if self.candidates is None:
+            return pos.legal_moves()
+        return self.candidates(pos, ply)
+
     def _rollout(self, pos: Any) -> tuple[float, int]:
         """从当前局面随便下到终局，返回 `(得分, 走了几步)`。
 
@@ -232,7 +258,7 @@ class MCTS:
         """
         plies = 0
         while not pos.is_terminal():
-            moves = pos.legal_moves()
+            moves = self._moves(pos, plies)
             pos.make(moves[self._rng.randrange(len(moves))])
             plies += 1
         value = float(pos.terminal_value())
