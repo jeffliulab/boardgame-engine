@@ -2,11 +2,7 @@
 
 # Boardgame Engine
 
-[![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
-[![PyTorch](https://img.shields.io/badge/PyTorch-optional-ee4c2c?style=flat-square&logo=pytorch&logoColor=white)](pyproject.toml)
-[![Tests](https://img.shields.io/badge/tests-280%20passing-2ea043?style=flat-square)](tests/)
-[![Status](https://img.shields.io/badge/status-in%20progress-e67e22?style=flat-square)](#course)
-[![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square&logo=python&logoColor=white)](pyproject.toml) [![PyTorch](https://img.shields.io/badge/PyTorch-optional-ee4c2c?style=flat-square&logo=pytorch&logoColor=white)](pyproject.toml) [![Tests](https://img.shields.io/badge/tests-280%20passing-2ea043?style=flat-square)](tests/) [![Status](https://img.shields.io/badge/status-in%20progress-e67e22?style=flat-square)](#course) [![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 
 Board-game AI took two different roads. One is **searching deeper** — alpha-beta
 with a steadily better evaluation function, the road chess took, ending at NNUE.
