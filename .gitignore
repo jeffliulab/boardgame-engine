@@ -18,3 +18,7 @@ data/raw/
 
 # 中间文件一律放项目根 temp/（见工作区 AGENTS.md），仓内不留
 temp/
+
+# Agent working notes (local only — not part of the open-source repo).
+# AGENTS.md is deliberately NOT here: it is the public, machine-facing entry point.
+CLAUDE.md

@@ -2,6 +2,9 @@
 
 # Boardgame Engine
 
+> 🤖 **如果你是 AI agent，请先读 [AGENTS.md](AGENTS.md)** —— 那是面向机器的入口：
+> 分层规则、每个事实住在哪、以及各条命令。
+
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square&logo=python&logoColor=white)](pyproject.toml) [![PyTorch](https://img.shields.io/badge/PyTorch-optional-ee4c2c?style=flat-square&logo=pytorch&logoColor=white)](pyproject.toml) [![Tests](https://img.shields.io/badge/tests-280%20passing-2ea043?style=flat-square)](tests/) [![Status](https://img.shields.io/badge/status-in%20progress-e67e22?style=flat-square)](#课程) [![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 
 棋类 AI 历史上走出过两条路。一条是**想得深**——alpha-beta 搜索配上越来越好的局面评估函数，
