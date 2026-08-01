@@ -22,3 +22,7 @@ temp/
 # Agent working notes (local only — not part of the open-source repo).
 # AGENTS.md is deliberately NOT here: it is the public, machine-facing entry point.
 CLAUDE.md
+
+# MuJoCo drops this next to the working directory on every run (it is not a *.log).
+MUJOCO_LOG.TXT
+node_modules/
